@@ -1,0 +1,10 @@
+{
+    "author": ["umbrisu"],
+    "description": "Multi-provider AI assistant cog with live model fetching, native web search, image attachment vision, and categorized dropdown controls.",
+    "install_msg": "AIChat installed! Load it with `[p]load aichat`, set a key with `[p]ai setkey <provider> <key>`, and open `[p]ai panel`.",
+    "short": "Multi-provider AI chat with dropdown UI, web search & vision",
+    "tags": ["ai", "gemini", "openai", "claude", "openrouter", "search", "vision"],
+    "requirements": [],
+    "min_bot_version": "3.5.0",
+    "end_user_data_statement": "This cog stores server-level AI configuration, API keys, and temporary in-memory channel conversation history."
+}
