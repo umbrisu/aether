@@ -2,5 +2,5 @@
     "author": ["umbrisu"],
     "description": "Custom Red-DiscordBot cogs repository.",
     "install_msg": "Repository added! Use `[p]cog install <repo_name> <cog_plugin>` to install the cog plugin.",
-    "short": "umbrisu Custom RedBot Cogs."
+    "short": "umbrisu's Custom RedBot Cogs."
 }

@@ -11,6 +11,7 @@ Everything here started as fun ideas for my own Discord server and slowly grew i
 | Cog | Description |
 | :--- | :--- |
 | **[`aichat`](./aichat)** | Multi-provider AI assistant with live API model discovery, native web search, image attachment vision, and categorized dropdown controls. |
+| **[`vicesyndicate`](./vicesyndicate)** | Custom server idle game and syndicate system. |
 
 *(More small projects and cogs will be added here over time!)*
 
@@ -28,8 +29,8 @@ Make sure you have Red-DiscordBot **v3.5.0+** running and the `downloader` cog l
 
 ### 2. Install & Load a Cog
 ```text
-[p]cog install aether aichat
-[p]load aichat
+[p]cog install aether <cog_name>
+[p]load <cog_name>
 ```
 
 ### 3. Keeping Cogs Updated
