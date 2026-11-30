@@ -1,0 +1,14 @@
+{
+    "name": "ViceSyndicate",
+    "author": ["umbrisu & qKuch"],
+    "short": "GTA-inspired idle crime syndicate game.",
+    "description": "Vice Syndicate: build fronts, buy rides and weapons, run heists, fight convoys and prestige. Season 1 economy.",
+    "install_msg": "Vice Syndicate installed. Load it with `[p]load vicesyndicate`, then run `[p]vs` to play and `[p]news` for patch notes.",
+    "end_user_data_statement": "This cog stores per-server game progress for each player (Discord user ID, in-game cash, items, levels and settings). Data is only used for the game and is never shared.",
+    "requirements": ["Pillow"],
+    "tags": ["game", "idle", "economy", "gta"],
+    "min_bot_version": "3.5.0",
+    "type": "COG",
+    "hidden": false,
+    "disabled": false
+}
