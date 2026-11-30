@@ -1,0 +1,10 @@
+{
+    "author": ["umbrisu"],
+    "install_msg": "Thanks for installing MemberCounter! Make sure the bot has **Manage Channels** permission and **Server Members** + **Presence** intents enabled. Run `[p]membercounter` to configure.",
+    "name": "MemberCounter",
+    "short": "ServerStats-style member counter channels with an interactive admin dropdown.",
+    "description": "Creates and auto-updates locked voice channels displaying total members, humans, bots, online, and offline counts using a multi-select dropdown menu.",
+    "tags": ["stats", "counter", "members", "serverstats", "utility"],
+    "requirements": [],
+    "min_bot_version": "3.5.0"
+}
