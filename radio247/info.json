@@ -1,0 +1,10 @@
+{
+"author": ["umbrisu"],
+"install_msg": "Thanks for installing Radio247! Make sure Red's Audio cog is loaded ([p]load audio) and a Lavalink node is connected, then run [p]radio to pick a station.",
+"name": "Radio247",
+"short": "Persistent 24/7 radio player with a dropdown station selector.",
+"description": "Streams 24/7 Drum & Bass, Lofi, Ambient, and Synthwave radio stations via Red's Audio/Lavalink engine with persistent Discord dropdown controls, auto-reconnect on disconnect/reboot, and a 45-second stream watchdog.",
+"tags": ["radio", "music", "247", "dnb", "lofi", "lavalink", "audio"],
+"requirements": [],
+"min_bot_version": "3.5.0"
+}
