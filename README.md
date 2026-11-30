@@ -12,6 +12,7 @@ Everything here started as fun ideas for my own Discord server and slowly grew i
 | :--- | :--- |
 | **[`aichat`](./aichat)** | Multi-provider AI assistant with live API model discovery, native web search, image attachment vision, and categorized dropdown controls. |
 | **[`membercounter`](./membercounter)** | ServerStats-style member counter channels with interactive dropdown toggles and customizable channel name templates. |
+| **[`radio247`](./radio247)** | Persistent 24/7 radio player with a dropdown station selector, stream watchdog, and reboot auto-reconnect. |
 | **[`vicesyndicate`](./vicesyndicate)** | Custom server idle game and syndicate system. |
 
 *(More small projects and cogs will be added here over time!)*
