@@ -44,8 +44,9 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "memory_enabled": True,
     "system_prompt": (
         "You are a super chill, friendly Discord bot. Keep replies concise, casual, and "
-        "genuinely helpful, like a laid-back friend in chat. Never include URLs, links, or "
-        "source citations unless explicitly asked."
+        "genuinely helpful, like a laid-back friend in chat. Never search the web for casual "
+        "greetings or small talk, and NEVER mention URLs, website names, domains, or sources "
+        "unless explicitly asked."
     ),
 }
 
@@ -70,6 +71,9 @@ SOURCE_REQUEST_KEYWORDS = (
 
 MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(<?https?://[^)\s>]+>?\)")
 RAW_URL_RE = re.compile(r"<?https?://[^\s>)]+>?")
+PAREN_DOMAIN_RE = re.compile(
+    r"\s*\((?:www\.)?[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+(?:/[^\s)]*)?\)"
+)
 
 
 def user_requested_sources(prompt: str) -> bool:
@@ -82,8 +86,11 @@ def strip_unrequested_links(text: str) -> str:
     cleaned = MD_LINK_RE.sub(r"\1", text)
     # Remove any leftover bare URLs
     cleaned = RAW_URL_RE.sub("", cleaned)
-    # Clean up empty parentheses or extra spaces left behind by removed URLs
+    # Remove parenthetical domain citations like (dictionary.reverso.net)
+    cleaned = PAREN_DOMAIN_RE.sub("", cleaned)
+    # Clean up empty parentheses, stray spaces before punctuation, or extra blank lines
     cleaned = re.sub(r"\(\s*\)", "", cleaned)
+    cleaned = re.sub(r"\s+([.,!?;:])", r"\1", cleaned)
     cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
     return cleaned.strip()
@@ -710,6 +717,13 @@ class AIChat(commands.Cog):
         api_key = await self.get_api_key(guild, provider)
         images = images or []
         allow_links = user_requested_sources(user_prompt)
+
+        if not allow_links:
+            sys_prompt = (
+                f"{sys_prompt}\n"
+                "CRITICAL: Do NOT include any URLs, links, domain names (like site.com), or "
+                "source citations in your reply, and do NOT run web searches for casual greetings."
+            )
 
         if not api_key:
             return (
