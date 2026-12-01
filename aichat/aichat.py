@@ -20,77 +20,6 @@ DEFAULT_SYSTEM_PROMPT = (
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".gif")
 
 
-def _select_options(
-    ws_state: str,
-    vis_state: str,
-    mem_state: str,
-    max_tok: int,
-    temp: float,
-) -> List[discord.SelectOption]:
-    return [
-        discord.SelectOption(
-            label=f"Web Search: {ws_state} (Toggle)",
-            value="toggle_search",
-            emoji="🌐",
-            description="Enable live internet grounding/search for answers",
-        ),
-        discord.SelectOption(
-            label=f"Image Vision: {vis_state} (Toggle)",
-            value="toggle_vision",
-            emoji="👁️",
-            description="Allow AI to read attached or replied-to images",
-        ),
-        discord.SelectOption(
-            label=f"Channel Memory: {mem_state} (Toggle)",
-            value="toggle_memory",
-            emoji="💭",
-            description="Remember recent conversation turns in each channel",
-        ),
-        discord.SelectOption(
-            label=f"Max Tokens: 1024 {'(Active)' if max_tok == 1024 else ''}".strip(),
-            value="tok_1024",
-            emoji="⚡",
-            description="Snappier replies & safe credit reservation on OpenRouter",
-        ),
-        discord.SelectOption(
-            label=f"Max Tokens: 2048 {'(Active)' if max_tok == 2048 else ''}".strip(),
-            value="tok_2048",
-            emoji="📦",
-            description="Balanced reply length & credit usage",
-        ),
-        discord.SelectOption(
-            label=f"Max Tokens: 4096 {'(Active)' if max_tok == 4096 else ''}".strip(),
-            value="tok_4096",
-            emoji="📚",
-            description="Longer answers (requires enough credits on OpenRouter)",
-        ),
-        discord.SelectOption(
-            label=f"Temperature: 0.2 (Focused) {'(Active)' if abs(temp - 0.2) < 0.05 else ''}".strip(),
-            value="temp_0.2",
-            emoji="🎯",
-            description="Best for coding, facts, and deterministic answers",
-        ),
-        discord.SelectOption(
-            label=f"Temperature: 0.7 (Balanced) {'(Active)' if abs(temp - 0.7) < 0.05 else ''}".strip(),
-            value="temp_0.7",
-            emoji="⚖️",
-            description="General purpose conversation and assistance",
-        ),
-        discord.SelectOption(
-            label=f"Temperature: 1.1 (Creative) {'(Active)' if abs(temp - 1.1) < 0.05 else ''}".strip(),
-            value="temp_1.1",
-            emoji="🎨",
-            description="More varied, expressive, and imaginative responses",
-        ),
-        discord.SelectOption(
-            label="Clear Channel Chat History",
-            value="clear_history",
-            emoji="🧹",
-            description="Wipe saved conversation context for this channel",
-        ),
-    ]
-
-
 class AIChatSettingsSelect(discord.ui.Select):
     def __init__(self, cog: "AIChat", channel_id: int, settings: Dict[str, Any]):
         self.cog = cog
@@ -102,11 +31,74 @@ class AIChatSettingsSelect(discord.ui.Select):
         max_tok = int(settings["max_tokens"])
         temp = float(settings["temperature"])
 
+        options = [
+            discord.SelectOption(
+                label=f"Web Search: {ws_state} (Toggle)",
+                value="toggle_search",
+                emoji="🌐",
+                description="Enable live internet grounding/search for answers",
+            ),
+            discord.SelectOption(
+                label=f"Image Vision: {vis_state} (Toggle)",
+                value="toggle_vision",
+                emoji="👁️",
+                description="Allow AI to read attached or replied-to images",
+            ),
+            discord.SelectOption(
+                label=f"Channel Memory: {mem_state} (Toggle)",
+                value="toggle_memory",
+                emoji="💭",
+                description="Remember recent conversation turns in each channel",
+            ),
+            discord.SelectOption(
+                label=f"Max Tokens: 1024 {'(Active)' if max_tok == 1024 else ''}".strip(),
+                value="tok_1024",
+                emoji="⚡",
+                description="Snappier replies & safe credit reservation on OpenRouter",
+            ),
+            discord.SelectOption(
+                label=f"Max Tokens: 2048 {'(Active)' if max_tok == 2048 else ''}".strip(),
+                value="tok_2048",
+                emoji="📦",
+                description="Balanced reply length & credit usage",
+            ),
+            discord.SelectOption(
+                label=f"Max Tokens: 4096 {'(Active)' if max_tok == 4096 else ''}".strip(),
+                value="tok_4096",
+                emoji="📚",
+                description="Longer answers (requires enough credits on OpenRouter)",
+            ),
+            discord.SelectOption(
+                label=f"Temperature: 0.2 (Focused) {'(Active)' if abs(temp - 0.2) < 0.05 else ''}".strip(),
+                value="temp_0.2",
+                emoji="🎯",
+                description="Best for coding, facts, and deterministic answers",
+            ),
+            discord.SelectOption(
+                label=f"Temperature: 0.7 (Balanced) {'(Active)' if abs(temp - 0.7) < 0.05 else ''}".strip(),
+                value="temp_0.7",
+                emoji="⚖️",
+                description="General purpose conversation and assistance",
+            ),
+            discord.SelectOption(
+                label=f"Temperature: 1.1 (Creative) {'(Active)' if abs(temp - 1.1) < 0.05 else ''}".strip(),
+                value="temp_1.1",
+                emoji="🎨",
+                description="More varied, expressive, and imaginative responses",
+            ),
+            discord.SelectOption(
+                label="Clear Channel Chat History",
+                value="clear_history",
+                emoji="🧹",
+                description="Wipe saved conversation context for this channel",
+            ),
+        ]
+
         super().__init__(
             placeholder="Adjust channel AI settings...",
             min_values=1,
             max_values=1,
-            options=_select_options(ws_state, vis_state, mem_state, max_tok, temp),
+            options=options,
         )
 
     async def callback(self, interaction: discord.Interaction) -> None:
@@ -114,20 +106,15 @@ class AIChatSettingsSelect(discord.ui.Select):
         ch_group = self.cog.config.channel_from_id(self.channel_id)
 
         if choice == "toggle_search":
-            current = await ch_group.web_search()
-            await ch_group.web_search.set(not current)
+            await ch_group.web_search.set(not await ch_group.web_search())
         elif choice == "toggle_vision":
-            current = await ch_group.vision()
-            await ch_group.vision.set(not current)
+            await ch_group.vision.set(not await ch_group.vision())
         elif choice == "toggle_memory":
-            current = await ch_group.memory()
-            await ch_group.memory.set(not current)
+            await ch_group.memory.set(not await ch_group.memory())
         elif choice.startswith("tok_"):
-            val = int(choice.split("_", 1)[1])
-            await ch_group.max_tokens.set(val)
+            await ch_group.max_tokens.set(int(choice.split("_", 1)[1]))
         elif choice.startswith("temp_"):
-            val = float(choice.split("_", 1)[1])
-            await ch_group.temperature.set(val)
+            await ch_group.temperature.set(float(choice.split("_", 1)[1]))
         elif choice == "clear_history":
             await ch_group.history.set([])
 
@@ -163,7 +150,7 @@ class AIChatPanelView(discord.ui.View):
 
 
 class AIChat(commands.Cog):
-    """Multi-model OpenRouter AI chat cog with channel settings, vision, and web search."""
+    """AI chat cog for Red-DiscordBot with channel settings, vision, and web search."""
 
     __version__ = "1.0.0"
     __author__ = ["umbrisu"]
@@ -371,7 +358,7 @@ class AIChat(commands.Cog):
 
     @ai_group.command(name="model")
     async def ai_model(self, ctx: commands.Context, *, model_id: str) -> None:
-        """Set the OpenRouter model for this channel (or 'default' to reset)."""
+        """Set the model for this channel (or 'default' to reset)."""
         cleaned = model_id.strip()
         ch_group = self.config.channel(ctx.channel)
         if cleaned.lower() == "default":
@@ -390,7 +377,7 @@ class AIChat(commands.Cog):
 
     @ai_group.command(name="models")
     async def ai_models(self, ctx: commands.Context, *, search: Optional[str] = None) -> None:
-        """List available OpenRouter models (optionally filtered by keyword)."""
+        """List available models (optionally filtered by keyword)."""
         api_key = await self.config.api_key()
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         session = await self._ensure_session()
@@ -416,30 +403,30 @@ class AIChat(commands.Cog):
         shown = models[:25]
         body = "\n".join(f"• `{m}`" for m in shown)
         suffix = f"\n*Showing {len(shown)} of {len(models)} models.*" if len(models) > 25 else ""
-        await ctx.send(f"**OpenRouter Models:**\n{body}{suffix}")
+        await ctx.send(f"**Available Models:**\n{body}{suffix}")
 
     @ai_group.command(name="setkey")
     @commands.is_owner()
     async def ai_setkey(self, ctx: commands.Context, api_key: str) -> None:
-        """Set the OpenRouter API key (bot owner only)."""
+        """Set the API key (bot owner only)."""
         try:
             await ctx.message.delete()
         except discord.HTTPException:
             pass
         await self.config.api_key.set(api_key.strip())
-        await ctx.send("OpenRouter API key saved.", delete_after=10)
+        await ctx.send("API key saved.", delete_after=10)
 
     @ai_group.command(name="setdefaultmodel")
     @commands.is_owner()
     async def ai_setdefaultmodel(self, ctx: commands.Context, *, model_id: str) -> None:
-        """Set the global default OpenRouter model (bot owner only)."""
+        """Set the global default model (bot owner only)."""
         await self.config.default_model.set(model_id.strip())
         await ctx.send(f"Global default model set to `{model_id.strip()}`.")
 
     async def _handle_chat(self, ctx: commands.Context, prompt: str) -> None:
         api_key = await self.config.api_key()
         if not api_key:
-            await ctx.send("No OpenRouter API key configured. Ask the bot owner to run `[p]ai setkey <key>`.")
+            await ctx.send("No API key configured. Ask the bot owner to run `[p]ai setkey <key>`.")
             return
 
         settings = await self.get_channel_settings(ctx.channel.id)
