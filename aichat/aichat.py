@@ -232,6 +232,24 @@ class SettingsSelect(discord.ui.Select):
         temp = settings["temperature"]
         max_tok = settings.get("max_tokens", 2048)
 
+        # Ensure at most one option has default=True (since min_values=1, max_values=1)
+        default_temp_val: Optional[str] = None
+        if abs(temp - 0.2) < 0.05:
+            default_temp_val = "temp_0.2"
+        elif abs(temp - 0.7) < 0.05:
+            default_temp_val = "temp_0.7"
+        elif abs(temp - 1.1) < 0.05:
+            default_temp_val = "temp_1.1"
+
+        default_tokens_val: Optional[str] = None
+        if default_temp_val is None:
+            if max_tok == 1024:
+                default_tokens_val = "tokens_1024"
+            elif max_tok == 2048:
+                default_tokens_val = "tokens_2048"
+            elif max_tok == 4096:
+                default_tokens_val = "tokens_4096"
+
         options = [
             discord.SelectOption(
                 label=f"Web Search: {ws_state} (Click to Toggle)",
@@ -256,42 +274,42 @@ class SettingsSelect(discord.ui.Select):
                 value="temp_0.2",
                 emoji="🎯",
                 description="Best for coding, facts, and deterministic answers",
-                default=(abs(temp - 0.2) < 0.05),
+                default=(default_temp_val == "temp_0.2"),
             ),
             discord.SelectOption(
                 label="Temperature: 0.7 (Balanced)",
                 value="temp_0.7",
                 emoji="⚖️",
                 description="General purpose conversation and assistance",
-                default=(abs(temp - 0.7) < 0.05),
+                default=(default_temp_val == "temp_0.7"),
             ),
             discord.SelectOption(
                 label="Temperature: 1.1 (Creative)",
                 value="temp_1.1",
                 emoji="🎨",
                 description="More varied, expressive, and imaginative responses",
-                default=(abs(temp - 1.1) < 0.05),
+                default=(default_temp_val == "temp_1.1"),
             ),
             discord.SelectOption(
                 label=f"Max Tokens: 1024 (Current: {max_tok})",
                 value="tokens_1024",
                 emoji="🔢",
                 description="Cap response token budget (helps avoid credit limit errors)",
-                default=(max_tok == 1024),
+                default=(default_tokens_val == "tokens_1024"),
             ),
             discord.SelectOption(
                 label=f"Max Tokens: 2048 (Current: {max_tok})",
                 value="tokens_2048",
                 emoji="🔢",
                 description="Default balanced response token limit",
-                default=(max_tok == 2048),
+                default=(default_tokens_val == "tokens_2048"),
             ),
             discord.SelectOption(
                 label=f"Max Tokens: 4096 (Current: {max_tok})",
                 value="tokens_4096",
                 emoji="🔢",
                 description="Allow longer detailed responses",
-                default=(max_tok == 4096),
+                default=(default_tokens_val == "tokens_4096"),
             ),
             discord.SelectOption(
                 label="Clear Channel Chat History",
@@ -307,7 +325,6 @@ class SettingsSelect(discord.ui.Select):
             options=options,
             row=2,
         )
-
     async def callback(self, interaction: discord.Interaction):
         view: AIConfigView = self.view  # type: ignore
         guild_conf = view.cog.config.guild(interaction.guild)
