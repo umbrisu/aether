@@ -1,4 +1,5 @@
 import base64
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 import aiohttp
@@ -33,7 +34,7 @@ PROVIDERS: Dict[str, Dict[str, Any]] = {
     },
 }
 
-DEFAULT_SETTINGS = {
+DEFAULT_SETTINGS: Dict[str, Any] = {
     "provider": "gemini",
     "model": "gemini-3.8-flash",
     "web_search": True,
@@ -41,18 +42,58 @@ DEFAULT_SETTINGS = {
     "temperature": 0.7,
     "max_tokens": 2048,
     "memory_enabled": True,
-    "system_prompt": "You are a helpful, concise AI assistant inside a Discord server.",
+    "system_prompt": (
+        "You are a super chill, friendly Discord bot. Keep replies concise, casual, and "
+        "genuinely helpful, like a laid-back friend in chat. Never include URLs, links, or "
+        "source citations unless explicitly asked."
+    ),
 }
 
 ALLOWED_IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif")
 MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB per attachment
+
+SOURCE_REQUEST_KEYWORDS = (
+    "source",
+    "sources",
+    "link",
+    "links",
+    "url",
+    "urls",
+    "cite",
+    "citation",
+    "citations",
+    "reference",
+    "references",
+    "website",
+    "websites",
+)
+
+MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(<?https?://[^)\s>]+>?\)")
+RAW_URL_RE = re.compile(r"<?https?://[^\s>)]+>?")
+
+
+def user_requested_sources(prompt: str) -> bool:
+    lowered = prompt.lower()
+    return any(re.search(rf"\b{re.escape(kw)}\b", lowered) for kw in SOURCE_REQUEST_KEYWORDS)
+
+
+def strip_unrequested_links(text: str) -> str:
+    # Replace [Label](https://example.com) with just Label
+    cleaned = MD_LINK_RE.sub(r"\1", text)
+    # Remove any leftover bare URLs
+    cleaned = RAW_URL_RE.sub("", cleaned)
+    # Clean up empty parentheses or extra spaces left behind by removed URLs
+    cleaned = re.sub(r"\(\s*\)", "", cleaned)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
 
 
 class SystemPromptModal(discord.ui.Modal, title="Edit AI System Prompt"):
     prompt_input = discord.ui.TextInput(
         label="System Prompt / Persona",
         style=discord.TextStyle.paragraph,
-        placeholder="You are a helpful assistant...",
+        placeholder="You are a super chill, friendly Discord bot...",
         max_length=1500,
         required=True,
     )
@@ -64,6 +105,8 @@ class SystemPromptModal(discord.ui.Modal, title="Edit AI System Prompt"):
         self.prompt_input.default = current_prompt
 
     async def on_submit(self, interaction: discord.Interaction):
+        if interaction.guild is None:
+            return
         await self.cog.config.guild(interaction.guild).system_prompt.set(
             str(self.prompt_input.value).strip()
         )
@@ -74,7 +117,7 @@ class SystemPromptModal(discord.ui.Modal, title="Edit AI System Prompt"):
 
 class MaxTokensModal(discord.ui.Modal, title="Set Custom Max Tokens"):
     tokens_input = discord.ui.TextInput(
-        label="Max Output Tokens (e.g. 512, 2048, 4096)",
+        label="Max Output Tokens (1 - 131072)",
         style=discord.TextStyle.short,
         placeholder="2048",
         max_length=7,
@@ -88,11 +131,13 @@ class MaxTokensModal(discord.ui.Modal, title="Set Custom Max Tokens"):
         self.tokens_input.default = str(current_tokens)
 
     async def on_submit(self, interaction: discord.Interaction):
+        if interaction.guild is None:
+            return
         raw = str(self.tokens_input.value).strip()
         try:
             val = int(raw)
             if val < 1 or val > 131072:
-                raise ValueError()
+                raise ValueError
         except ValueError:
             await interaction.response.send_message(
                 "⚠️ Enter a valid whole number between `1` and `131072`.",
@@ -108,7 +153,7 @@ class MaxTokensModal(discord.ui.Modal, title="Set Custom Max Tokens"):
 
 class ProviderSelect(discord.ui.Select):
     def __init__(self, current_provider: str, configured_keys: Dict[str, str]):
-        options = []
+        options: List[discord.SelectOption] = []
         for key, meta in PROVIDERS.items():
             has_key = bool(configured_keys.get(key))
             status_tag = "Key Set" if has_key else "No Key"
@@ -130,6 +175,8 @@ class ProviderSelect(discord.ui.Select):
         )
 
     async def callback(self, interaction: discord.Interaction):
+        if interaction.guild is None:
+            return
         view: AIConfigView = self.view  # type: ignore
         chosen = self.values[0]
         await view.cog.config.guild(interaction.guild).provider.set(chosen)
@@ -151,7 +198,7 @@ class ModelSelect(discord.ui.Select):
         page = max(0, min(page, total_pages - 1))
 
         chunk = models[page * per_page : (page + 1) * per_page]
-        options = []
+        options: List[discord.SelectOption] = []
 
         if current_model and current_model not in chunk and page == 0:
             options.append(
@@ -201,6 +248,8 @@ class ModelSelect(discord.ui.Select):
         )
 
     async def callback(self, interaction: discord.Interaction):
+        if interaction.guild is None:
+            return
         view: AIConfigView = self.view  # type: ignore
         val = self.values[0]
 
@@ -232,7 +281,7 @@ class SettingsSelect(discord.ui.Select):
         temp = settings["temperature"]
         max_tok = settings.get("max_tokens", 2048)
 
-        # Ensure at most one option has default=True (since min_values=1, max_values=1)
+        # Discord requires at most 1 default option when min_values=1, max_values=1
         default_temp_val: Optional[str] = None
         if abs(temp - 0.2) < 0.05:
             default_temp_val = "temp_0.2"
@@ -294,7 +343,7 @@ class SettingsSelect(discord.ui.Select):
                 label=f"Max Tokens: 1024 (Current: {max_tok})",
                 value="tokens_1024",
                 emoji="🔢",
-                description="Cap response token budget (helps avoid credit limit errors)",
+                description="Cap response token budget (avoids credit limit errors)",
                 default=(default_tokens_val == "tokens_1024"),
             ),
             discord.SelectOption(
@@ -325,7 +374,10 @@ class SettingsSelect(discord.ui.Select):
             options=options,
             row=2,
         )
+
     async def callback(self, interaction: discord.Interaction):
+        if interaction.guild is None:
+            return
         view: AIConfigView = self.view  # type: ignore
         guild_conf = view.cog.config.guild(interaction.guild)
         action = self.values[0]
@@ -345,7 +397,7 @@ class SettingsSelect(discord.ui.Select):
         elif action.startswith("tokens_"):
             new_tokens = int(action.split("_", 1)[1])
             await guild_conf.max_tokens.set(new_tokens)
-        elif action == "clear_history":
+        elif action == "clear_history" and interaction.channel is not None:
             view.cog.histories.pop(interaction.channel.id, None)
 
         await view.refresh_components()
@@ -454,7 +506,7 @@ class AIChat(commands.Cog):
     async def get_all_keys(self, guild: discord.Guild) -> Dict[str, str]:
         guild_keys = await self.config.guild(guild).api_keys()
         shared_tokens = await self.bot.get_shared_api_tokens()
-        merged = {}
+        merged: Dict[str, str] = {}
         for p in PROVIDERS:
             merged[p] = guild_keys.get(p) or shared_tokens.get(p, {}).get("api_key", "")
         return merged
@@ -502,7 +554,9 @@ class AIChat(commands.Cog):
         if not api_key:
             return [], f"No API key set for **{PROVIDERS[provider]['name']}**."
 
-        assert self.session is not None
+        if self.session is None or self.session.closed:
+            self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=90))
+
         models: List[str] = []
 
         try:
@@ -529,7 +583,14 @@ class AIChat(commands.Cog):
                         mid = item.get("id", "")
                         if any(k in mid for k in ("gpt", "o1", "o3", "o4")) and not any(
                             skip in mid
-                            for skip in ("realtime", "audio", "transcribe", "tts", "image", "embedding")
+                            for skip in (
+                                "realtime",
+                                "audio",
+                                "transcribe",
+                                "tts",
+                                "image",
+                                "embedding",
+                            )
                         ):
                             models.append(mid)
                     models.sort(reverse=True)
@@ -648,16 +709,26 @@ class AIChat(commands.Cog):
         sys_prompt = settings["system_prompt"]
         api_key = await self.get_api_key(guild, provider)
         images = images or []
+        allow_links = user_requested_sources(user_prompt)
 
         if not api_key:
-            return f"⚠️ No API key configured for **{PROVIDERS[provider]['name']}**. Run `[p]ai setkey {provider} <key>` first."
+            return (
+                f"⚠️ No API key configured for **{PROVIDERS[provider]['name']}**. "
+                f"Run `[p]ai setkey {provider} <key>` first."
+            )
+
+        if self.session is None or self.session.closed:
+            self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=90))
 
         history = self.histories.get(channel_id, []) if settings["memory_enabled"] else []
-        assert self.session is not None
+        raw_reply = "Unsupported provider selected."
 
         if provider == "gemini":
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-            contents = []
+            url = (
+                f"https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{model}:generateContent?key={api_key}"
+            )
+            contents: List[Dict[str, Any]] = []
             for turn in history[-10:]:
                 role = "user" if turn["role"] == "user" else "model"
                 contents.append({"role": role, "parts": [{"text": turn["content"]}]})
@@ -685,17 +756,19 @@ class AIChat(commands.Cog):
                 parts = candidate.get("content", {}).get("parts", [])
                 text = "".join(p.get("text", "") for p in parts)
 
-                grounding = candidate.get("groundingMetadata", {})
-                chunks = grounding.get("groundingChunks", [])
-                links = []
-                for ch in chunks:
-                    web = ch.get("web", {})
-                    if web.get("uri") and web.get("title"):
-                        links.append(f"[{web['title']}](<{web['uri']}>)")
-                if links:
-                    unique_links = list(dict.fromkeys(links))[:4]
-                    text += "\n\n**Sources:** " + " • ".join(unique_links)
-                return text
+                if allow_links:
+                    grounding = candidate.get("groundingMetadata", {})
+                    chunks = grounding.get("groundingChunks", [])
+                    links: List[str] = []
+                    for ch in chunks:
+                        web = ch.get("web", {})
+                        if web.get("uri") and web.get("title"):
+                            links.append(f"[{web['title']}](<{web['uri']}>)")
+                    if links:
+                        unique_links = list(dict.fromkeys(links))[:4]
+                        text += "\n\n**Sources:** " + " • ".join(unique_links)
+
+                raw_reply = text
 
         elif provider == "openai":
             if web_search:
@@ -726,16 +799,19 @@ class AIChat(commands.Cog):
                 async with self.session.post(url, headers=headers, json=payload) as resp:
                     data = await resp.json()
                     if resp.status != 200:
-                        raise RuntimeError(data.get("error", {}).get("message", f"HTTP {resp.status}"))
+                        raise RuntimeError(
+                            data.get("error", {}).get("message", f"HTTP {resp.status}")
+                        )
                     if data.get("output_text"):
-                        return data["output_text"]
-                    chunks = []
-                    for item in data.get("output", []):
-                        if item.get("type") == "message":
-                            for c in item.get("content", []):
-                                if c.get("text"):
-                                    chunks.append(c["text"])
-                    return "\n".join(chunks) or "(No response text returned)"
+                        raw_reply = data["output_text"]
+                    else:
+                        chunks = []
+                        for item in data.get("output", []):
+                            if item.get("type") == "message":
+                                for c in item.get("content", []):
+                                    if c.get("text"):
+                                        chunks.append(c["text"])
+                        raw_reply = "\n".join(chunks) or "(No response text returned)"
             else:
                 url = "https://api.openai.com/v1/chat/completions"
                 messages: List[Dict[str, Any]] = [{"role": "system", "content": sys_prompt}]
@@ -763,8 +839,10 @@ class AIChat(commands.Cog):
                 async with self.session.post(url, headers=headers, json=payload) as resp:
                     data = await resp.json()
                     if resp.status != 200:
-                        raise RuntimeError(data.get("error", {}).get("message", f"HTTP {resp.status}"))
-                    return data["choices"][0]["message"]["content"]
+                        raise RuntimeError(
+                            data.get("error", {}).get("message", f"HTTP {resp.status}")
+                        )
+                    raw_reply = data["choices"][0]["message"]["content"]
 
         elif provider == "anthropic":
             url = "https://api.anthropic.com/v1/messages"
@@ -795,7 +873,9 @@ class AIChat(commands.Cog):
                 "temperature": temp,
             }
             if web_search:
-                payload["tools"] = [{"type": "web_search_20250305", "name": "web_search", "max_uses": 3}]
+                payload["tools"] = [
+                    {"type": "web_search_20250305", "name": "web_search", "max_uses": 3}
+                ]
             headers = {
                 "x-api-key": api_key,
                 "anthropic-version": "2023-06-01",
@@ -805,11 +885,13 @@ class AIChat(commands.Cog):
                 if resp.status != 200:
                     raise RuntimeError(data.get("error", {}).get("message", f"HTTP {resp.status}"))
                 texts = [b["text"] for b in data.get("content", []) if b.get("type") == "text"]
-                return "\n".join(texts) or "(No response text returned)"
+                raw_reply = "\n".join(texts) or "(No response text returned)"
 
         elif provider == "openrouter":
             url = "https://openrouter.ai/api/v1/chat/completions"
-            target_model = f"{model}:online" if (web_search and not model.endswith(":online")) else model
+            target_model = (
+                f"{model}:online" if (web_search and not model.endswith(":online")) else model
+            )
             messages = [{"role": "system", "content": sys_prompt}]
             messages.extend(history[-10:])
             if images:
@@ -836,9 +918,11 @@ class AIChat(commands.Cog):
                 data = await resp.json()
                 if resp.status != 200:
                     raise RuntimeError(data.get("error", {}).get("message", f"HTTP {resp.status}"))
-                return data["choices"][0]["message"]["content"]
+                raw_reply = data["choices"][0]["message"]["content"]
 
-        return "Unsupported provider selected."
+        if not allow_links:
+            return strip_unrequested_links(raw_reply)
+        return raw_reply
 
     @commands.group(name="ai", invoke_without_command=True)
     @commands.guild_only()
