@@ -1,4 +1,5 @@
 import base64
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import aiohttp
@@ -39,6 +40,7 @@ DEFAULT_SETTINGS = {
     "web_search": True,
     "vision_enabled": True,
     "temperature": 0.7,
+    "max_tokens": 2048,
     "memory_enabled": True,
     "system_prompt": "You are a helpful, concise AI assistant inside a Discord server.",
 }
@@ -66,6 +68,7 @@ class SystemPromptModal(discord.ui.Modal, title="Edit AI System Prompt"):
         await self.cog.config.guild(interaction.guild).system_prompt.set(
             str(self.prompt_input.value).strip()
         )
+        self.cog.invalidate_cache(interaction.guild.id)
         await self.panel_view.refresh_components()
         embed = await self.cog.build_status_embed(interaction.guild)
         await interaction.response.edit_message(embed=embed, view=self.panel_view)
@@ -102,6 +105,7 @@ class ProviderSelect(discord.ui.Select):
         cached = await view.cog.get_available_models(interaction.guild, chosen)
         default_model = cached[0] if cached else PROVIDERS[chosen]["default_model"]
         await view.cog.config.guild(interaction.guild).model.set(default_model)
+        view.cog.invalidate_cache(interaction.guild.id)
 
         view.model_page = 0
         await view.refresh_components()
@@ -184,6 +188,7 @@ class ModelSelect(discord.ui.Select):
             return
 
         await view.cog.config.guild(interaction.guild).model.set(val)
+        view.cog.invalidate_cache(interaction.guild.id)
         await view.refresh_components()
         embed = await view.cog.build_status_embed(interaction.guild)
         await interaction.response.edit_message(embed=embed, view=view)
@@ -195,28 +200,50 @@ class SettingsSelect(discord.ui.Select):
         vis_state = "ON" if settings.get("vision_enabled", True) else "OFF"
         mem_state = "ON" if settings["memory_enabled"] else "OFF"
         temp = settings["temperature"]
+        max_tok = settings.get("max_tokens", 2048)
 
         options = [
             discord.SelectOption(
-                label=f"Web Search: {ws_state} (Click to Toggle)",
+                label=f"Web Search: {ws_state} (Toggle)",
                 value="toggle_search",
                 emoji="🌐",
                 description="Enable live internet grounding/search for answers",
             ),
             discord.SelectOption(
-                label=f"Image Vision: {vis_state} (Click to Toggle)",
+                label=f"Image Vision: {vis_state} (Toggle)",
                 value="toggle_vision",
                 emoji="👁️",
                 description="Allow AI to read attached or replied-to images",
             ),
             discord.SelectOption(
-                label=f"Channel Memory: {mem_state} (Click to Toggle)",
+                label=f"Channel Memory: {mem_state} (Toggle)",
                 value="toggle_memory",
                 emoji="💭",
                 description="Remember recent conversation turns in each channel",
             ),
             discord.SelectOption(
-                label="Temperature: 0.2 (Focused / Factual)",
+                label="Max Tokens: 1024 (Fast / Low Credit)",
+                value="tok_1024",
+                emoji="⚡",
+                description="Snappier replies & safe credit reservation on OpenRouter",
+                default=(max_tok == 1024),
+            ),
+            discord.SelectOption(
+                label="Max Tokens: 2048 (Standard)",
+                value="tok_2048",
+                emoji="📦",
+                description="Balanced reply length & credit usage",
+                default=(max_tok == 2048),
+            ),
+            discord.SelectOption(
+                label="Max Tokens: 4096 (Longer)",
+                value="tok_4096",
+                emoji="📚",
+                description="Longer answers (requires enough credits on OpenRouter)",
+                default=(max_tok == 4096),
+            ),
+            discord.SelectOption(
+                label="Temperature: 0.2 (Focused)",
                 value="temp_0.2",
                 emoji="🎯",
                 description="Best for coding, facts, and deterministic answers",
@@ -244,7 +271,7 @@ class SettingsSelect(discord.ui.Select):
             ),
         ]
         super().__init__(
-            placeholder="3️⃣ Settings & Features (Search, Vision, Memory, Temp)...",
+            placeholder="3️⃣ Settings & Features (Search, Vision, Tokens, Temp)...",
             min_values=1,
             max_values=1,
             options=options,
@@ -265,12 +292,14 @@ class SettingsSelect(discord.ui.Select):
         elif action == "toggle_memory":
             cur = await guild_conf.memory_enabled()
             await guild_conf.memory_enabled.set(not cur)
+        elif action.startswith("tok_"):
+            await guild_conf.max_tokens.set(int(action.split("_", 1)[1]))
         elif action.startswith("temp_"):
-            new_temp = float(action.split("_", 1)[1])
-            await guild_conf.temperature.set(new_temp)
+            await guild_conf.temperature.set(float(action.split("_", 1)[1]))
         elif action == "clear_history":
             view.cog.histories.pop(interaction.channel.id, None)
 
+        view.cog.invalidate_cache(interaction.guild.id)
         await view.refresh_components()
         embed = await view.cog.build_status_embed(interaction.guild)
         await interaction.response.edit_message(embed=embed, view=view)
@@ -295,7 +324,7 @@ class AIConfigView(discord.ui.View):
 
     async def refresh_components(self):
         self.clear_items()
-        settings = await self.cog.config.guild(self.guild).all()
+        settings = await self.cog.get_cached_settings(self.guild)
         keys = await self.cog.get_all_keys(self.guild)
         provider = settings["provider"]
         models = await self.cog.get_available_models(self.guild, provider)
@@ -330,6 +359,7 @@ class AIConfigView(discord.ui.View):
         if err:
             await interaction.followup.send(f"⚠️ Could not fetch models: {err}", ephemeral=True)
             return
+        self.cog.invalidate_cache(self.guild.id)
         self.model_page = 0
         await self.refresh_components()
         embed = await self.cog.build_status_embed(self.guild)
@@ -341,7 +371,7 @@ class AIConfigView(discord.ui.View):
 
 
 class AIChat(commands.Cog):
-    """Multi-provider AI assistant with live model discovery, web search, vision, and dropdown controls."""
+    """Fast multi-provider AI assistant with live model discovery, web search, vision, and dropdown controls."""
 
     def __init__(self, bot: Red):
         self.bot = bot
@@ -353,35 +383,51 @@ class AIChat(commands.Cog):
         )
         self.session: Optional[aiohttp.ClientSession] = None
         self.histories: Dict[int, List[Dict[str, str]]] = {}
+        self._settings_cache: Dict[int, Tuple[float, Dict[str, Any]]] = {}
 
     async def cog_load(self):
-        self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=90))
+        connector = aiohttp.TCPConnector(limit=20, ttl_dns_cache=300)
+        self.session = aiohttp.ClientSession(
+            connector=connector,
+            timeout=aiohttp.ClientTimeout(total=35, connect=8),
+        )
 
     async def cog_unload(self):
         if self.session and not self.session.closed:
             await self.session.close()
 
+    def invalidate_cache(self, guild_id: int):
+        self._settings_cache.pop(guild_id, None)
+
+    async def get_cached_settings(self, guild: discord.Guild) -> Dict[str, Any]:
+        now = time.monotonic()
+        cached = self._settings_cache.get(guild.id)
+        if cached and (now - cached[0]) < 15.0:
+            return cached[1]
+        data = await self.config.guild(guild).all()
+        self._settings_cache[guild.id] = (now, data)
+        return data
+
     async def get_all_keys(self, guild: discord.Guild) -> Dict[str, str]:
-        guild_keys = await self.config.guild(guild).api_keys()
+        settings = await self.get_cached_settings(guild)
+        guild_keys = settings.get("api_keys", {})
         shared_tokens = await self.bot.get_shared_api_tokens()
-        merged = {}
-        for p in PROVIDERS:
-            merged[p] = guild_keys.get(p) or shared_tokens.get(p, {}).get("api_key", "")
-        return merged
+        return {
+            p: guild_keys.get(p) or shared_tokens.get(p, {}).get("api_key", "")
+            for p in PROVIDERS
+        }
 
     async def get_api_key(self, guild: discord.Guild, provider: str) -> str:
         keys = await self.get_all_keys(guild)
         return keys.get(provider, "")
 
     async def get_available_models(self, guild: discord.Guild, provider: str) -> List[str]:
-        cached = await self.config.guild(guild).cached_models()
-        models = cached.get(provider, [])
-        if not models:
-            models = [PROVIDERS[provider]["default_model"]]
-        return models
+        settings = await self.get_cached_settings(guild)
+        models = settings.get("cached_models", {}).get(provider, [])
+        return models or [PROVIDERS[provider]["default_model"]]
 
     async def extract_images(self, ctx: commands.Context) -> List[Dict[str, str]]:
-        """Download up to 4 valid images from the command message or replied-to message."""
+        """Extract up to 4 valid images from the command message or replied-to message."""
         attachments: List[discord.Attachment] = list(ctx.message.attachments)
         if not attachments and ctx.message.reference and ctx.message.reference.message_id:
             try:
@@ -396,13 +442,10 @@ class AIChat(commands.Cog):
         images: List[Dict[str, str]] = []
         for att in attachments[:4]:
             ctype = (att.content_type or "").split(";")[0].strip().lower()
-            if ctype not in ALLOWED_IMAGE_TYPES:
-                continue
-            if att.size > MAX_IMAGE_BYTES:
+            if ctype not in ALLOWED_IMAGE_TYPES or att.size > MAX_IMAGE_BYTES:
                 continue
             raw_bytes = await att.read()
-            b64 = base64.b64encode(raw_bytes).decode("utf-8")
-            images.append({"mime_type": ctype, "b64": b64})
+            images.append({"mime_type": ctype, "b64": base64.b64encode(raw_bytes).decode("utf-8")})
         return images
 
     async def fetch_and_cache_models(
@@ -423,10 +466,8 @@ class AIChat(commands.Cog):
                     if resp.status != 200:
                         return [], data.get("error", {}).get("message", f"HTTP {resp.status}")
                     for item in data.get("models", []):
-                        methods = item.get("supportedGenerationMethods", [])
-                        if "generateContent" in methods:
-                            name = item["name"].replace("models/", "")
-                            models.append(name)
+                        if "generateContent" in item.get("supportedGenerationMethods", []):
+                            models.append(item["name"].replace("models/", ""))
 
             elif provider == "openai":
                 url = "https://api.openai.com/v1/models"
@@ -446,16 +487,12 @@ class AIChat(commands.Cog):
 
             elif provider == "anthropic":
                 url = "https://api.anthropic.com/v1/models"
-                headers = {
-                    "x-api-key": api_key,
-                    "anthropic-version": "2023-06-01",
-                }
+                headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
                 async with self.session.get(url, headers=headers) as resp:
                     data = await resp.json()
                     if resp.status != 200:
                         return [], data.get("error", {}).get("message", f"HTTP {resp.status}")
-                    for item in data.get("data", []):
-                        models.append(item["id"])
+                    models = [item["id"] for item in data.get("data", [])]
 
             elif provider == "openrouter":
                 url = "https://openrouter.ai/api/v1/models"
@@ -464,8 +501,7 @@ class AIChat(commands.Cog):
                     data = await resp.json()
                     if resp.status != 200:
                         return [], data.get("error", {}).get("message", f"HTTP {resp.status}")
-                    for item in data.get("data", []):
-                        models.append(item["id"])
+                    models = [item["id"] for item in data.get("data", [])]
 
         except Exception as exc:
             return [], str(exc)
@@ -475,11 +511,11 @@ class AIChat(commands.Cog):
 
         async with self.config.guild(guild).cached_models() as cached:
             cached[provider] = models
-
+        self.invalidate_cache(guild.id)
         return models, None
 
     async def build_status_embed(self, guild: discord.Guild) -> discord.Embed:
-        settings = await self.config.guild(guild).all()
+        settings = await self.get_cached_settings(guild)
         keys = await self.get_all_keys(guild)
         provider = settings["provider"]
         meta = PROVIDERS[provider]
@@ -487,49 +523,22 @@ class AIChat(commands.Cog):
 
         embed = discord.Embed(
             title="🤖 AI Assistant Control Panel",
-            description="Use the categorized dropdown menus below to switch providers, pick fetched models, or toggle features.",
+            description="Switch providers, pick fetched models, or tune speed & features.",
             color=discord.Color.blurple(),
         )
+        embed.add_field(name="Provider", value=f"{meta['emoji']} **{meta['name']}**", inline=True)
+        embed.add_field(name="Model", value=f"`{settings['model']}`", inline=True)
+        embed.add_field(name="Models Cached", value=f"{len(cached)}", inline=True)
+        embed.add_field(name="🌐 Web Search", value="ON" if settings["web_search"] else "OFF", inline=True)
+        embed.add_field(name="👁️ Vision", value="ON" if settings.get("vision_enabled", True) else "OFF", inline=True)
+        embed.add_field(name="💭 Memory", value="ON" if settings["memory_enabled"] else "OFF", inline=True)
+        embed.add_field(name="📦 Max Tokens", value=f"`{settings.get('max_tokens', 2048)}`", inline=True)
+        embed.add_field(name="🌡️ Temp", value=f"`{settings['temperature']}`", inline=True)
         embed.add_field(
-            name="Active Provider",
-            value=f"{meta['emoji']} **{meta['name']}**",
+            name="Keys",
+            value=" | ".join(f"{PROVIDERS[p]['emoji']} {'✅' if keys.get(p) else '❌'}" for p in PROVIDERS),
             inline=True,
         )
-        embed.add_field(
-            name="Active Model",
-            value=f"`{settings['model']}`",
-            inline=True,
-        )
-        embed.add_field(
-            name="Available Models",
-            value=f"{len(cached)} loaded",
-            inline=True,
-        )
-        embed.add_field(
-            name="🌐 Web Search",
-            value="Enabled" if settings["web_search"] else "Disabled",
-            inline=True,
-        )
-        embed.add_field(
-            name="👁️ Image Vision",
-            value="Enabled" if settings.get("vision_enabled", True) else "Disabled",
-            inline=True,
-        )
-        embed.add_field(
-            name="💭 Memory",
-            value="Enabled" if settings["memory_enabled"] else "Disabled",
-            inline=True,
-        )
-        embed.add_field(
-            name="🌡️ Temperature",
-            value=f"`{settings['temperature']}`",
-            inline=True,
-        )
-
-        key_status = " | ".join(
-            f"{PROVIDERS[p]['emoji']} {'✅' if keys.get(p) else '❌'}" for p in PROVIDERS
-        )
-        embed.add_field(name="Configured Keys", value=key_status, inline=True)
         embed.add_field(
             name="📝 System Prompt",
             value=f"```{settings['system_prompt'][:300]}```",
@@ -544,11 +553,12 @@ class AIChat(commands.Cog):
         user_prompt: str,
         images: Optional[List[Dict[str, str]]] = None,
     ) -> str:
-        settings = await self.config.guild(guild).all()
+        settings = await self.get_cached_settings(guild)
         provider = settings["provider"]
         model = settings["model"]
         web_search = settings["web_search"]
         temp = settings["temperature"]
+        max_tokens = min(int(settings.get("max_tokens", 2048)), 8192)
         sys_prompt = settings["system_prompt"]
         api_key = await self.get_api_key(guild, provider)
         images = images or []
@@ -561,22 +571,19 @@ class AIChat(commands.Cog):
 
         if provider == "gemini":
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-            contents = []
-            for turn in history[-10:]:
-                role = "user" if turn["role"] == "user" else "model"
-                contents.append({"role": role, "parts": [{"text": turn["content"]}]})
-
+            contents = [
+                {"role": ("user" if t["role"] == "user" else "model"), "parts": [{"text": t["content"]}]}
+                for t in history[-6:]
+            ]
             user_parts: List[Dict[str, Any]] = [{"text": user_prompt}]
             for img in images:
-                user_parts.append(
-                    {"inline_data": {"mime_type": img["mime_type"], "data": img["b64"]}}
-                )
+                user_parts.append({"inline_data": {"mime_type": img["mime_type"], "data": img["b64"]}})
             contents.append({"role": "user", "parts": user_parts})
 
             payload: Dict[str, Any] = {
                 "contents": contents,
                 "systemInstruction": {"parts": [{"text": sys_prompt}]},
-                "generationConfig": {"temperature": temp},
+                "generationConfig": {"temperature": temp, "maxOutputTokens": max_tokens},
             }
             if web_search:
                 payload["tools"] = [{"google_search": {}}]
@@ -589,32 +596,28 @@ class AIChat(commands.Cog):
                 parts = candidate.get("content", {}).get("parts", [])
                 text = "".join(p.get("text", "") for p in parts)
 
-                grounding = candidate.get("groundingMetadata", {})
-                chunks = grounding.get("groundingChunks", [])
                 links = []
-                for ch in chunks:
+                for ch in candidate.get("groundingMetadata", {}).get("groundingChunks", []):
                     web = ch.get("web", {})
                     if web.get("uri") and web.get("title"):
                         links.append(f"[{web['title']}](<{web['uri']}>)")
                 if links:
-                    unique_links = list(dict.fromkeys(links))[:4]
-                    text += "\n\n**Sources:** " + " • ".join(unique_links)
+                    text += "\n\n**Sources:** " + " • ".join(list(dict.fromkeys(links))[:4])
                 return text
 
         elif provider == "openai":
+            headers = {"Authorization": f"Bearer {api_key}"}
             if web_search:
                 url = "https://api.openai.com/v1/responses"
                 input_items: List[Dict[str, Any]] = [{"role": "system", "content": sys_prompt}]
-                input_items.extend(history[-10:])
+                input_items.extend(history[-6:])
                 if images:
                     user_content: List[Dict[str, Any]] = [{"type": "input_text", "text": user_prompt}]
                     for img in images:
-                        user_content.append(
-                            {
-                                "type": "input_image",
-                                "image_url": f"data:{img['mime_type']};base64,{img['b64']}",
-                            }
-                        )
+                        user_content.append({
+                            "type": "input_image",
+                            "image_url": f"data:{img['mime_type']};base64,{img['b64']}",
+                        })
                     input_items.append({"role": "user", "content": user_content})
                 else:
                     input_items.append({"role": "user", "content": user_prompt})
@@ -624,40 +627,43 @@ class AIChat(commands.Cog):
                     "input": input_items,
                     "tools": [{"type": "web_search"}],
                     "temperature": temp,
+                    "max_output_tokens": max_tokens,
                 }
-                headers = {"Authorization": f"Bearer {api_key}"}
                 async with self.session.post(url, headers=headers, json=payload) as resp:
                     data = await resp.json()
                     if resp.status != 200:
                         raise RuntimeError(data.get("error", {}).get("message", f"HTTP {resp.status}"))
                     if data.get("output_text"):
                         return data["output_text"]
-                    chunks = []
-                    for item in data.get("output", []):
-                        if item.get("type") == "message":
-                            for c in item.get("content", []):
-                                if c.get("text"):
-                                    chunks.append(c["text"])
+                    chunks = [
+                        c["text"]
+                        for item in data.get("output", [])
+                        if item.get("type") == "message"
+                        for c in item.get("content", [])
+                        if c.get("text")
+                    ]
                     return "\n".join(chunks) or "(No response text returned)"
             else:
                 url = "https://api.openai.com/v1/chat/completions"
                 messages: List[Dict[str, Any]] = [{"role": "system", "content": sys_prompt}]
-                messages.extend(history[-10:])
+                messages.extend(history[-6:])
                 if images:
                     user_content = [{"type": "text", "text": user_prompt}]
                     for img in images:
-                        user_content.append(
-                            {
-                                "type": "image_url",
-                                "image_url": {"url": f"data:{img['mime_type']};base64,{img['b64']}"},
-                            }
-                        )
+                        user_content.append({
+                            "type": "image_url",
+                            "image_url": {"url": f"data:{img['mime_type']};base64,{img['b64']}"},
+                        })
                     messages.append({"role": "user", "content": user_content})
                 else:
                     messages.append({"role": "user", "content": user_prompt})
 
-                payload = {"model": model, "messages": messages, "temperature": temp}
-                headers = {"Authorization": f"Bearer {api_key}"}
+                payload = {
+                    "model": model,
+                    "messages": messages,
+                    "temperature": temp,
+                    "max_tokens": max_tokens,
+                }
                 async with self.session.post(url, headers=headers, json=payload) as resp:
                     data = await resp.json()
                     if resp.status != 200:
@@ -666,20 +672,15 @@ class AIChat(commands.Cog):
 
         elif provider == "anthropic":
             url = "https://api.anthropic.com/v1/messages"
-            messages = list(history[-10:])
+            messages = list(history[-6:])
             if images:
-                anth_content: List[Dict[str, Any]] = []
-                for img in images:
-                    anth_content.append(
-                        {
-                            "type": "image",
-                            "source": {
-                                "type": "base64",
-                                "media_type": img["mime_type"],
-                                "data": img["b64"],
-                            },
-                        }
-                    )
+                anth_content: List[Dict[str, Any]] = [
+                    {
+                        "type": "image",
+                        "source": {"type": "base64", "media_type": img["mime_type"], "data": img["b64"]},
+                    }
+                    for img in images
+                ]
                 anth_content.append({"type": "text", "text": user_prompt})
                 messages.append({"role": "user", "content": anth_content})
             else:
@@ -687,17 +688,14 @@ class AIChat(commands.Cog):
 
             payload = {
                 "model": model,
-                "max_tokens": 2048,
+                "max_tokens": max_tokens,
                 "system": sys_prompt,
                 "messages": messages,
                 "temperature": temp,
             }
             if web_search:
                 payload["tools"] = [{"type": "web_search_20250305", "name": "web_search", "max_uses": 3}]
-            headers = {
-                "x-api-key": api_key,
-                "anthropic-version": "2023-06-01",
-            }
+            headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
             async with self.session.post(url, headers=headers, json=payload) as resp:
                 data = await resp.json()
                 if resp.status != 200:
@@ -709,21 +707,25 @@ class AIChat(commands.Cog):
             url = "https://openrouter.ai/api/v1/chat/completions"
             target_model = f"{model}:online" if (web_search and not model.endswith(":online")) else model
             messages = [{"role": "system", "content": sys_prompt}]
-            messages.extend(history[-10:])
+            messages.extend(history[-6:])
             if images:
                 or_content: List[Dict[str, Any]] = [{"type": "text", "text": user_prompt}]
                 for img in images:
-                    or_content.append(
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": f"data:{img['mime_type']};base64,{img['b64']}"},
-                        }
-                    )
+                    or_content.append({
+                        "type": "image_url",
+                        "image_url": {"url": f"data:{img['mime_type']};base64,{img['b64']}"},
+                    })
                 messages.append({"role": "user", "content": or_content})
             else:
                 messages.append({"role": "user", "content": user_prompt})
 
-            payload = {"model": target_model, "messages": messages, "temperature": temp}
+            # Explicit max_tokens prevents OpenRouter from reserving huge default max_completion_tokens
+            payload = {
+                "model": target_model,
+                "messages": messages,
+                "temperature": temp,
+                "max_tokens": max_tokens,
+            }
             headers = {"Authorization": f"Bearer {api_key}"}
             async with self.session.post(url, headers=headers, json=payload) as resp:
                 data = await resp.json()
@@ -737,7 +739,8 @@ class AIChat(commands.Cog):
     @commands.guild_only()
     async def ai_group(self, ctx: commands.Context, *, prompt: Optional[str] = None):
         """Ask the AI a question (supports image attachments & replies), or run `[p]ai panel`."""
-        vision_on = await self.config.guild(ctx.guild).vision_enabled()
+        settings = await self.get_cached_settings(ctx.guild)
+        vision_on = settings.get("vision_enabled", True)
         images = await self.extract_images(ctx) if vision_on else []
 
         if not prompt and not images:
@@ -755,13 +758,13 @@ class AIChat(commands.Cog):
                 await ctx.send(f"❌ **AI Request Failed:** `{exc}`")
                 return
 
-        if await self.config.guild(ctx.guild).memory_enabled():
+        if settings.get("memory_enabled", True):
             hist = self.histories.setdefault(ctx.channel.id, [])
             note = f" [Attached {len(images)} image(s)]" if images else ""
             hist.append({"role": "user", "content": effective_prompt + note})
             hist.append({"role": "assistant", "content": reply})
-            if len(hist) > 20:
-                self.histories[ctx.channel.id] = hist[-20:]
+            if len(hist) > 16:
+                self.histories[ctx.channel.id] = hist[-16:]
 
         for i in range(0, len(reply), 1990):
             await ctx.reply(reply[i : i + 1990], mention_author=False)
@@ -796,6 +799,7 @@ class AIChat(commands.Cog):
             keys[provider] = api_key.strip()
 
         await self.config.guild(ctx.guild).provider.set(provider)
+        self.invalidate_cache(ctx.guild.id)
         models, err = await self.fetch_and_cache_models(ctx.guild, provider)
 
         if err:
@@ -805,6 +809,7 @@ class AIChat(commands.Cog):
             return
 
         await self.config.guild(ctx.guild).model.set(models[0])
+        self.invalidate_cache(ctx.guild.id)
         await ctx.send(
             f"✅ Saved API key for **{PROVIDERS[provider]['name']}** and loaded **{len(models)}** available models! "
             f"Run `{ctx.clean_prefix}ai panel` to pick your model and settings."
